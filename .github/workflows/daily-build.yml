@@ -129,6 +129,21 @@ jobs:
         run: |
           printf 'Apple Silicon build. Developer ID signed, notarized by Apple, and stapled.\n\nDownload the DMG and drag Donkey Diff into Applications. The ZIP is used for automatic updates.\n\nSource: %s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/donkey-diff-release-notes.md"
           gh release create "v$VERSION" "release/Donkey-Diff-$VERSION-arm64.dmg" "release/Donkey-Diff-$VERSION-arm64.dmg.sha256" "release/Donkey-Diff-$VERSION-arm64.zip" "release/Donkey-Diff-$VERSION-arm64.zip.sha256" appcast.xml --target "$GITHUB_SHA" --title "Donkey Diff $VERSION" --notes-file "$RUNNER_TEMP/donkey-diff-release-notes.md" --latest
+      # The update feed and download links only use the latest release, so
+      # older ones are just clutter. A failed cleanup doesn't fail the release.
+      - name: Keep only the newest 5 releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 500 --exclude-drafts --json tagName --jq '.[].tagName' \
+            | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } \
+            | sort -V -r | tail -n +6 \
+            | while read -r tag; do
+                echo "Deleting $tag"
+                gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
+              done
       - name: Remove temporary signing material
         if: always()
         run: |
