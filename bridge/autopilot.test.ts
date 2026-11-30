@@ -200,6 +200,40 @@ test("changes are not pushed when checks fail or the agent reports nothing", asy
   }
 });
 
+test("a turn that ends without a result is resumed in the same session to finish", async () => {
+  const f = await fixture();
+  const turns: RunAgentInput[] = [];
+  try {
+    const autopilot = service(f, {
+      runAgent: async (input) => {
+        turns.push(input);
+        // The first turn edits and stops while its checks would still be running.
+        if (input.turn === "start") {
+          await writeFile(path.join(input.cwd, "a.txt"), "fixed\n");
+          return;
+        }
+        await fixAgent(input);
+      },
+    });
+    await autopilot.setConfig(f.project, { enabled: true });
+    await autopilot.check(f.project, {});
+    await f.pushHuman("two\n");
+    await autopilot.check(f.project, {});
+    await autopilot.idle();
+    const [job] = (await autopilot.state(f.project)).jobs;
+    assert.equal(job.status, "pushed", job.error);
+    assert.deepEqual(
+      turns.map((t) => t.turn),
+      ["start", "follow_up"],
+    );
+    assert.equal(turns[1].session, turns[0].session);
+    assert.match(turns[1].prompt, /foreground/);
+    await autopilot.close();
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
 test("CI failures get at most two fix attempts per human commit", async () => {
   const f = await fixture();
   const events: AutopilotEvent[] = [];
@@ -267,17 +301,41 @@ test("a run stopped by its time limit is a failure; other cancels are not", asyn
         const head = await git(f.origin, "rev-parse", "main");
         if (args[0] === "run" && args[1] === "list")
           return JSON.stringify([
-            { databaseId: 7, headSha: head, status: "completed", conclusion: "cancelled", workflowName: "Deploy" },
-            { databaseId: 8, headSha: head, status: "completed", conclusion: "cancelled", workflowName: "CI" },
+            {
+              databaseId: 7,
+              headSha: head,
+              status: "completed",
+              conclusion: "cancelled",
+              workflowName: "Deploy",
+            },
+            {
+              databaseId: 8,
+              headSha: head,
+              status: "completed",
+              conclusion: "cancelled",
+              workflowName: "CI",
+            },
           ]);
         if (args[1] === "view" && args.includes("--json"))
           return JSON.stringify({
-            jobs: [{ databaseId: Number(args[2]) * 10, conclusion: "cancelled", steps: [{ name: "Test", conclusion: "cancelled" }] }],
+            jobs: [
+              {
+                databaseId: Number(args[2]) * 10,
+                conclusion: "cancelled",
+                steps: [{ name: "Test", conclusion: "cancelled" }],
+              },
+            ],
           });
         if (args[0] === "api")
           return JSON.stringify(
             args[1].includes("/70/")
-              ? [{ message: "The job has exceeded the maximum execution time of 45m0s" }, { message: "The operation was canceled." }]
+              ? [
+                  {
+                    message:
+                      "The job has exceeded the maximum execution time of 45m0s",
+                  },
+                  { message: "The operation was canceled." },
+                ]
               : [{ message: "The operation was canceled." }],
           );
         if (args.includes("--log-failed")) return "";
@@ -290,7 +348,10 @@ test("a run stopped by its time limit is a failure; other cancels are not", asyn
     await autopilot.check(f.project, { push: false });
     await autopilot.idle();
     const jobs = (await autopilot.state(f.project)).jobs;
-    assert.deepEqual(jobs.map((j) => j.title), ["Fix Deploy"]);
+    assert.deepEqual(
+      jobs.map((j) => j.title),
+      ["Fix Deploy"],
+    );
     assert.match(prompt, /time limit/);
     assert.match(prompt, /sourceExport\.test\.ts hung/);
     assert.doesNotMatch(prompt, /cleanup/);
@@ -314,12 +375,25 @@ test("a run stopped by its time limit counts even when no step is named", async 
         const head = await git(f.origin, "rev-parse", "main");
         if (args[0] === "run" && args[1] === "list")
           return JSON.stringify([
-            { databaseId: 7, headSha: head, status: "completed", conclusion: "cancelled", workflowName: "Deploy" },
+            {
+              databaseId: 7,
+              headSha: head,
+              status: "completed",
+              conclusion: "cancelled",
+              workflowName: "Deploy",
+            },
           ]);
         if (args[1] === "view" && args.includes("--json"))
-          return JSON.stringify({ jobs: [{ databaseId: 70, conclusion: "cancelled", steps: [] }] });
+          return JSON.stringify({
+            jobs: [{ databaseId: 70, conclusion: "cancelled", steps: [] }],
+          });
         if (args[0] === "api")
-          return JSON.stringify([{ message: "The job has exceeded the maximum execution time of 45m0s" }]);
+          return JSON.stringify([
+            {
+              message:
+                "The job has exceeded the maximum execution time of 45m0s",
+            },
+          ]);
         if (args.includes("--log")) return "deploy\tSetup\twhole log";
         throw new Error(`unexpected gh ${args.join(" ")}`);
       },
@@ -328,7 +402,10 @@ test("a run stopped by its time limit counts even when no step is named", async 
     await autopilot.check(f.project, { push: false });
     await autopilot.idle();
     const jobs = (await autopilot.state(f.project)).jobs;
-    assert.deepEqual(jobs.map((j) => j.title), ["Fix Deploy"]);
+    assert.deepEqual(
+      jobs.map((j) => j.title),
+      ["Fix Deploy"],
+    );
     assert.match(prompt, /hit its time limit and was cancelled/);
     assert.match(prompt, /whole log/);
     await autopilot.close();
@@ -351,7 +428,13 @@ test("a CI fix that a newer commit already changed is skipped", async () => {
         if (args[1] === "view") return "error TS2322: bad type";
         const head = await git(f.origin, "rev-parse", "main");
         return JSON.stringify([
-          { databaseId: 9, headSha: head, status: "completed", conclusion: "failure", workflowName: "CI" },
+          {
+            databaseId: 9,
+            headSha: head,
+            status: "completed",
+            conclusion: "failure",
+            workflowName: "CI",
+          },
         ]);
       },
     });
@@ -360,7 +443,10 @@ test("a CI fix that a newer commit already changed is skipped", async () => {
     await autopilot.idle();
     const [job] = (await autopilot.state(f.project)).jobs;
     assert.equal(job.status, "skipped");
-    assert.equal(await git(f.origin, "log", "-1", "--format=%s", "main"), "change human fix");
+    assert.equal(
+      await git(f.origin, "log", "-1", "--format=%s", "main"),
+      "change human fix",
+    );
     assert.equal((await git(f.repo, "worktree", "list")).split("\n").length, 1);
     await autopilot.close();
   } finally {

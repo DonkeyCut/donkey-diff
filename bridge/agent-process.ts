@@ -77,9 +77,15 @@ export class AgentProcess {
   private stderr = "";
   onEvent: (event: Record<string, unknown>) => void = () => {};
   onExit: (error: Error) => void = () => {};
-  constructor(executable: string, args: string[], cwd: string) {
+  constructor(
+    executable: string,
+    args: string[],
+    cwd: string,
+    overrides: NodeJS.ProcessEnv = {},
+  ) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...overrides,
       PATH: `${path.dirname(executable)}${path.delimiter}${process.env.PATH || ""}`,
     };
     // These mark an enclosing interactive session, not this independent client.
