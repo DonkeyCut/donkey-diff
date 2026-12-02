@@ -639,7 +639,7 @@ export function AutopilotPanel({
               ))
             ) : (
               <p className="autopilot-empty">
-                No jobs yet. Push to {state.config.branch} or use Run now.
+                No jobs yet. Pushes to {state.config.branch} will show up here.
               </p>
             )}
           </div>

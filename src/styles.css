@@ -3069,6 +3069,7 @@ button svg {
 }
 .autopilot-deploys {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin-bottom: 12px;
 }
@@ -3114,6 +3115,8 @@ button svg {
 }
 .autopilot-jobs {
   display: grid;
+  /* minmax(0, …) so a long title ellipsizes instead of widening the panel. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .autopilot-job {
