@@ -36,6 +36,7 @@ let activeMutations = 0;
 let fileRead;
 let manualUpdateCheck = false;
 let showUpdateResult = () => {};
+let installUpdate = () => {};
 let tray;
 let autopilot = { running: 0, attention: 0, recent: [] };
 let openWindow = () => {};
@@ -58,6 +59,7 @@ const updater = createUpdater({
     if (menuItem)
       menuItem.enabled = !["checking", "installing"].includes(state.status);
     showUpdateResult(state);
+    updateTray();
   },
 });
 const port = environment.port;
@@ -247,6 +249,10 @@ else {
         void telemetry.capture("update_requested");
         return updater.activate();
       };
+      installUpdate = () =>
+        activateUpdate().catch((error) =>
+          dialog.showErrorBox("Could not update Donkey Diff", error.message),
+        );
       ipcMain.handle("update-action", async (event) => {
         ownedFrame(event);
         return activateUpdate();
@@ -467,6 +473,28 @@ function trayImage() {
   );
 }
 
+function updateMenuItem() {
+  const state = updater.getState();
+  if (state.status === "available")
+    return {
+      label: `Install ${state.latestVersion ? `Version ${state.latestVersion}` : "Update"} and Restart`,
+      click: () => installUpdate(),
+    };
+  return {
+    label:
+      state.status === "checking"
+        ? "Checking for Updates…"
+        : state.status === "installing"
+          ? "Updating…"
+          : "Check for Updates…",
+    enabled: !["checking", "installing"].includes(state.status),
+    click: () => {
+      manualUpdateCheck = true;
+      showUpdateResult(updater.check());
+    },
+  };
+}
+
 function updateTray() {
   if (!tray) return;
   tray.setImage(trayImage());
@@ -499,6 +527,9 @@ function updateTray() {
           ]
         : []),
       { type: "separator" },
+      // The window is often closed while the app lives in the menu bar, so
+      // the update has to be reachable from here too.
+      updateMenuItem(),
       { label: `Open ${app.getName()}`, click: () => openWindow() },
       {
         label: "Open at Login",
