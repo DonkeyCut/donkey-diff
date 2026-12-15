@@ -3286,3 +3286,185 @@ button svg {
 .autopilot-settings > .autopilot-primary {
   justify-self: start;
 }
+
+/* Wraps the diff for its right-click menu without affecting layout. */
+.diff-menu-target {
+  display: contents;
+}
+
+/* Formatted Markdown and CSV previews */
+.formatted-preview {
+  padding: 16px 24px 24px;
+  background: var(--editor-background);
+  color: #e5e5e5;
+  min-height: 100%;
+}
+.preview-note {
+  margin: 8px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.markdown-preview {
+  max-width: 920px;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.markdown-preview :where(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fafafa;
+}
+.markdown-preview :where(h1) {
+  font-size: 1.9em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.markdown-preview :where(h2) {
+  font-size: 1.45em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.markdown-preview :where(h3) {
+  font-size: 1.2em;
+}
+.markdown-preview > :first-child :where(h1, h2, h3):first-child,
+.markdown-preview :where(h1, h2, h3):first-child {
+  margin-top: 0;
+}
+.markdown-preview :where(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 1em;
+}
+.markdown-preview :where(ul, ol) {
+  padding-left: 1.6em;
+}
+.markdown-preview :where(ul) {
+  list-style: disc;
+}
+.markdown-preview :where(ol) {
+  list-style: decimal;
+}
+.markdown-preview :where(strong, [data-streamdown="strong"]) {
+  font-weight: 600;
+  color: #fafafa;
+}
+.markdown-preview :where(li) {
+  margin: 0.2em 0;
+}
+.markdown-preview :where(li > p) {
+  display: inline;
+}
+.markdown-preview :where(code) {
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+  background: #ffffff14;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 0.88em;
+}
+.markdown-preview :where(pre) {
+  padding: 12px 14px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: #1b1d20;
+}
+.markdown-preview :where(pre code) {
+  padding: 0;
+  background: none;
+}
+.markdown-preview :where(blockquote) {
+  padding-left: 1em;
+  border-left: 3px solid #ffffff30;
+  color: var(--muted-foreground);
+}
+.markdown-preview :where(hr) {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.markdown-preview [data-streamdown="table-wrapper"] {
+  margin: 0 0 1em;
+  padding: 0;
+  border: 0;
+  overflow-x: auto;
+}
+.markdown-preview :where(table) {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.markdown-preview :where(th, td) {
+  padding: 6px 12px;
+  border: 1px solid #ffffff1f;
+  text-align: left;
+  vertical-align: top;
+}
+.markdown-preview :where(th) {
+  background: #ffffff0d;
+  font-weight: 600;
+}
+.markdown-preview :where(img) {
+  max-width: 100%;
+}
+.markdown-link {
+  color: #7cb7ff;
+  text-decoration: underline;
+  text-decoration-color: #7cb7ff66;
+  cursor: help;
+}
+.markdown-image-placeholder {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px dashed #ffffff40;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.csv-preview {
+  max-width: 100%;
+  /* Scroll inside the table so the header row stays visible. */
+  max-height: calc(100vh - 240px);
+  overflow: auto;
+  border: 1px solid #ffffff1f;
+  border-radius: 6px;
+}
+.csv-preview table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.csv-preview th,
+.csv-preview td {
+  max-width: 420px;
+  padding: 5px 10px;
+  border-right: 1px solid #ffffff14;
+  border-bottom: 1px solid #ffffff14;
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+.csv-preview thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #2f3338;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.csv-preview tbody tr:nth-child(even) {
+  background: #ffffff06;
+}
+.csv-preview tbody tr:hover {
+  background: #ffffff10;
+}
+.csv-preview .csv-index {
+  position: sticky;
+  left: 0;
+  background: #2a2d31;
+  color: var(--muted-foreground);
+  text-align: right;
+  user-select: none;
+}
+.csv-preview thead .csv-index {
+  z-index: 2;
+  background: #2f3338;
+}

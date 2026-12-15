@@ -8,8 +8,19 @@ import {
   type ComponentProps,
 } from "react";
 import { FileDiff, File, useVirtualizer } from "@pierre/diffs/react";
-import { VirtualizedFileDiff, type FileDiffMetadata } from "@pierre/diffs";
+import {
+  VirtualizedFileDiff,
+  type FileDiffMetadata,
+  type SelectedLineRange,
+} from "@pierre/diffs";
 import { changeTargets } from "@/change-navigation";
+import { ContextMenu, type ContextAction } from "@/components/ui/context-menu";
+import {
+  changeAtRow,
+  selectRows,
+  selectionSize,
+  type LineSelection,
+} from "@/line-changes";
 import DiffWorker from "@/workers/diff.worker?worker&inline";
 import type { FileContent } from "@/types";
 
@@ -20,6 +31,18 @@ type Props = {
   content: FileContent;
   options: ComponentProps<typeof FileDiff>["options"];
   fileMode?: boolean;
+  /** Builds the right-click menu for the lines under the pointer or selected. */
+  lineMenu?: (target: LineTarget) => ContextAction[];
+};
+export type LineTarget = {
+  diff: FileDiffMetadata;
+  /** Changed lines the menu acts on: the selection, else the change clicked. */
+  selection: LineSelection;
+  fromSelection: boolean;
+  /** New-side line number under the pointer, for opening an editor there. */
+  line?: number;
+  /** Text the user highlighted, which the custom menu must still let them copy. */
+  text: string;
 };
 export type ChangeMarker = {
   top: number;
@@ -45,7 +68,17 @@ export const PreparedDiff = memo(function PreparedDiff({
   ref,
   onChangesReady,
   onOverviewReady,
+  lineMenu,
 }: Props) {
+  const [selectedLines, setSelectedLines] = useState<SelectedLineRange | null>(
+    null,
+  );
+  const [menuTarget, setMenuTarget] = useState<LineTarget | null>(null);
+  // A new comparison invalidates line numbers from the previous one.
+  useEffect(() => {
+    setSelectedLines(null);
+    setMenuTarget(null);
+  }, [content]);
   const virtualizer = useVirtualizer();
   const instance = useRef<VirtualizedFileDiff | null>(null);
   const cursor = useRef<{
@@ -223,32 +256,122 @@ export const PreparedDiff = memo(function PreparedDiff({
           Preparing diff…
         </span>
       )}
-      <FileDiff
-        fileDiff={result.diff}
-        options={{
-          ...options,
-          onPostRender: (_node, rendered) => {
-            if (rendered instanceof VirtualizedFileDiff) {
-              instance.current = rendered;
-              if (result.source === content) {
-                onOverviewReady?.(
-                  changeTargets(result.diff!).map((target) => ({
-                    ...target,
-                    top: Math.min(
-                      1,
-                      Math.max(
-                        0,
-                        (rendered.getLinePosition(target.line, target.side)
-                          ?.top ?? 0) / Math.max(1, rendered.height),
-                      ),
-                    ),
-                  })),
-                );
+      <DiffMenu
+        enabled={!!lineMenu && result.source === content}
+        items={menuTarget && lineMenu ? lineMenu(menuTarget) : []}
+        onTarget={(event) => {
+          const diff = result.diff!;
+          const split = options?.diffStyle === "split";
+          let row: number | undefined;
+          let line: number | undefined;
+          const path = event.nativeEvent.composedPath();
+          const shadow = path.find(
+            (node): node is ShadowRoot => node instanceof ShadowRoot,
+          ) as
+            | (ShadowRoot & { getSelection?: () => Selection | null })
+            | undefined;
+          const text =
+            shadow?.getSelection?.()?.toString() ||
+            document.getSelection()?.toString() ||
+            "";
+          for (const node of path) {
+            if (!(node instanceof Element)) continue;
+            const index = node.getAttribute("data-line-index");
+            if (index == null) continue;
+            const [unified, sideBySide] = index.split(",").map(Number);
+            row = split ? sideBySide : unified;
+            const number = Number(
+              node.getAttribute("data-line") ??
+                node.getAttribute("data-column-number"),
+            );
+            const type = node.getAttribute("data-line-type") || "";
+            if (number && !type.includes("deletion")) line = number;
+            break;
+          }
+          let selection: LineSelection = changeAtRow(diff, row ?? -1, split);
+          let fromSelection = false;
+          const view = instance.current;
+          if (selectedLines && view) {
+            const start = view.getLineIndex(
+              selectedLines.start,
+              selectedLines.side,
+            );
+            const end = view.getLineIndex(
+              selectedLines.end,
+              selectedLines.endSide ?? selectedLines.side,
+            );
+            if (start && end) {
+              const chosen = selectRows(
+                diff,
+                split ? start[1] : start[0],
+                split ? end[1] : end[0],
+                split,
+              );
+              if (selectionSize(chosen)) {
+                selection = chosen;
+                fromSelection = true;
               }
             }
-          },
+          }
+          setMenuTarget({ diff, selection, fromSelection, line, text });
         }}
-      />
+      >
+        <FileDiff
+          fileDiff={result.diff}
+          selectedLines={lineMenu ? selectedLines : undefined}
+          options={{
+            ...options,
+            ...(lineMenu
+              ? {
+                  enableLineSelection: true,
+                  onLineSelected: (range: SelectedLineRange | null) =>
+                    setSelectedLines(range),
+                }
+              : {}),
+            onPostRender: (_node, rendered) => {
+              if (rendered instanceof VirtualizedFileDiff) {
+                instance.current = rendered;
+                if (result.source === content) {
+                  onOverviewReady?.(
+                    changeTargets(result.diff!).map((target) => ({
+                      ...target,
+                      top: Math.min(
+                        1,
+                        Math.max(
+                          0,
+                          (rendered.getLinePosition(target.line, target.side)
+                            ?.top ?? 0) / Math.max(1, rendered.height),
+                        ),
+                      ),
+                    })),
+                  );
+                }
+              }
+            },
+          }}
+        />
+      </DiffMenu>
     </>
   ) : null;
 });
+/** Right-click menu over the diff; the target is resolved before it opens. */
+function DiffMenu({
+  enabled,
+  items,
+  onTarget,
+  children,
+}: {
+  enabled: boolean;
+  items: ContextAction[];
+  onTarget: (event: React.MouseEvent) => void;
+  children: React.ReactNode;
+}) {
+  if (!enabled) return <>{children}</>;
+  return (
+    <ContextMenu items={items}>
+      <div className="diff-menu-target" onContextMenuCapture={onTarget}>
+        {children}
+      </div>
+    </ContextMenu>
+  );
+}

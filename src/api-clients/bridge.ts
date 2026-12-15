@@ -92,6 +92,10 @@ export const bridge = {
       undefined,
       signal,
     ),
+  patch: (id: string, path: string, layer: "staged" | "unstaged") =>
+    request<{ patch: string }>(
+      `/projects/${id}/patch?path=${encodeURIComponent(path)}&layer=${layer}`,
+    ).then((result) => result.patch),
   action: (id: string, action: Action, input: Record<string, string> = {}) =>
     request<{ message: string }>(`/projects/${id}/action`, "POST", {
       action,

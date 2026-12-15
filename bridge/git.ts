@@ -9,6 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { fingerprint } from "../src/line-changes.js";
 import type {
   ChangedFile,
   Commit,
@@ -616,4 +617,310 @@ export async function resolveFile(cwd: string, name: string, content: string) {
     throw new Error("Remove all conflict markers before saving");
   await writeFile(target, content);
   await git(cwd, ["add", "--", name]);
+}
+const staleLines =
+  "This file changed since it was shown. Review the updated diff and try again.";
+function under(file: ChangedFile, target: string) {
+  return (
+    target === "." || file.path === target || file.path.startsWith(`${target}/`)
+  );
+}
+async function checkedTarget(cwd: string, target: string | undefined) {
+  if (!target) throw new Error("Select a file or folder");
+  if (target !== ".") await safeFile(cwd, target);
+  return target;
+}
+async function gitBuffer(cwd: string, args: string[]) {
+  try {
+    return (
+      await exec("git", ["-c", "core.quotepath=false", ...args], {
+        cwd,
+        encoding: "buffer",
+        maxBuffer: 20 * 1024 * 1024,
+        timeout: 60000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      })
+    ).stdout;
+  } catch (error) {
+    const e = error as Error & { stderr?: Buffer };
+    throw new Error(e.stderr?.toString().trim() || e.message, {
+      cause: error,
+    });
+  }
+}
+function gitInput(cwd: string, args: string[], input: string) {
+  return new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      "git",
+      ["-c", "core.quotepath=false", ...args],
+      {
+        cwd,
+        maxBuffer: 20 * 1024 * 1024,
+        timeout: 60000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (error, stdout, stderr) =>
+        error
+          ? reject(new Error(stderr.trim() || error.message, { cause: error }))
+          : resolve(stdout),
+    );
+    child.stdin?.end(input);
+  });
+}
+/** Decodes UTF-8 exactly, refusing bytes that would not survive a rewrite. */
+function exactText(bytes: Buffer) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    throw new Error(
+      "This file is not UTF-8 text, so its lines cannot be changed individually",
+    );
+  }
+}
+/** Diff for a file Git does not track yet; exit status 1 only means "differs". */
+async function untrackedPatch(cwd: string, name: string) {
+  try {
+    return await git(cwd, [
+      "diff",
+      "--no-index",
+      "--binary",
+      "--",
+      "/dev/null",
+      name,
+    ]);
+  } catch (error) {
+    const cause = (error as Error).cause as { code?: number; stdout?: string };
+    if (cause?.code === 1 && typeof cause.stdout === "string")
+      return cause.stdout;
+    throw error;
+  }
+}
+/**
+ * Throws away unstaged changes under a file or folder: tracked files return to
+ * their staged (index) version and untracked files are deleted. Staged changes
+ * are kept.
+ */
+export async function discardChanges(cwd: string, target: string | undefined) {
+  const scope = await checkedTarget(cwd, target);
+  const files = (await changedFiles(cwd)).filter(
+    (file) => under(file, scope) && file.unstaged,
+  );
+  if (files.some((file) => file.conflict))
+    throw new Error("Resolve conflicts before discarding their changes");
+  const nested = files.filter((file) => file.directory);
+  const paths = files.filter((file) => !file.directory).map((f) => f.path);
+  if (!paths.length) {
+    if (nested.length)
+      throw new Error("Nested repositories are not removed by Discard");
+    return "No unstaged changes to discard";
+  }
+  const tracked = new Set(
+    (await git(cwd, ["--literal-pathspecs", "ls-files", "-z", "--", ...paths]))
+      .split("\0")
+      .filter(Boolean),
+  );
+  const restore = paths.filter((p) => tracked.has(p));
+  const remove = paths.filter((p) => !tracked.has(p));
+  if (restore.length)
+    await git(cwd, ["--literal-pathspecs", "checkout", "--", ...restore]);
+  if (remove.length)
+    await git(cwd, [
+      "--literal-pathspecs",
+      "clean",
+      "-f",
+      "-q",
+      "--",
+      ...remove,
+    ]);
+  return `Discarded changes in ${paths.length} file${paths.length === 1 ? "" : "s"}${nested.length ? ` · ${nested.length} nested repositor${nested.length === 1 ? "y" : "ies"} kept` : ""}`;
+}
+/** Appends one pattern line to the repository's top-level .gitignore. */
+export async function addIgnorePattern(
+  cwd: string,
+  pattern: string | undefined,
+) {
+  if (!pattern?.trim() || /[\0\r\n]/.test(pattern))
+    throw new Error("Choose a pattern to ignore");
+  const file = await safeFile(cwd, ".gitignore");
+  if (await isSymlink(file))
+    throw new Error(".gitignore is a symbolic link and cannot be edited");
+  let existing = "";
+  try {
+    existing = await readFile(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existing.split(/\r?\n/).includes(pattern))
+    return `${pattern} is already in .gitignore`;
+  await writeFile(
+    file,
+    `${existing}${existing && !existing.endsWith("\n") ? "\n" : ""}${pattern}\n`,
+  );
+  return `Added ${pattern} to .gitignore`;
+}
+/** Stashes staged, unstaged and untracked changes under a file or folder. */
+export async function stashFiles(
+  cwd: string,
+  target: string | undefined,
+  message: string | undefined,
+) {
+  const scope = await checkedTarget(cwd, target);
+  const files = (await changedFiles(cwd)).filter((file) => under(file, scope));
+  if (!files.length) throw new Error("There are no changes to stash here");
+  if (files.some((file) => file.conflict))
+    throw new Error("Resolve conflicts before stashing these files");
+  const paths = [
+    ...new Set(
+      files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])),
+    ),
+  ];
+  await git(cwd, [
+    "--literal-pathspecs",
+    "stash",
+    "push",
+    "--include-untracked",
+    "-m",
+    message?.trim() ||
+      `Stashed ${files.length} file${files.length === 1 ? "" : "s"}`,
+    "--",
+    ...paths,
+  ]);
+  return `Stashed ${files.length} file${files.length === 1 ? "" : "s"}`;
+}
+/** A patch of the staged or unstaged changes under a file or folder. */
+export async function changesPatch(
+  cwd: string,
+  target: string | undefined,
+  layer: "staged" | "unstaged",
+) {
+  const scope = await checkedTarget(cwd, target);
+  const files = (await changedFiles(cwd)).filter(
+    (file) =>
+      under(file, scope) &&
+      !file.directory &&
+      (layer === "staged" ? file.staged : file.unstaged),
+  );
+  if (!files.length) return "";
+  if (layer === "staged")
+    return git(cwd, [
+      "--literal-pathspecs",
+      "diff",
+      "--cached",
+      "--binary",
+      "--find-renames",
+      "--",
+      ...new Set(
+        files.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])),
+      ),
+    ]);
+  const paths = files.map((f) => f.path);
+  const tracked = new Set(
+    (await git(cwd, ["--literal-pathspecs", "ls-files", "-z", "--", ...paths]))
+      .split("\0")
+      .filter(Boolean),
+  );
+  const trackedPaths = paths.filter((p) => tracked.has(p));
+  let patch = trackedPaths.length
+    ? await git(cwd, [
+        "--literal-pathspecs",
+        "diff",
+        "--binary",
+        "--",
+        ...trackedPaths,
+      ])
+    : "";
+  for (const name of paths.filter((p) => !tracked.has(p)))
+    patch += await untrackedPatch(cwd, name);
+  return patch;
+}
+/**
+ * Writes the result of staging, unstaging or discarding selected lines. The
+ * client computes the new text; `base` fingerprints the text it computed from,
+ * and nothing is written if the file has changed since.
+ */
+export async function writeLines(
+  cwd: string,
+  name: string | undefined,
+  operation: string | undefined,
+  base: string | undefined,
+  content: string,
+) {
+  if (!name) throw new Error("Select a file");
+  const target = await safeFile(cwd, name);
+  if (operation === "discard") {
+    const stat = await lstat(target).catch(() => undefined);
+    if (!stat?.isFile())
+      throw new Error(
+        "Only lines in regular files can be discarded. Discard the whole file instead.",
+      );
+    if (fingerprint(exactText(await readFile(target))) !== base)
+      throw new Error(staleLines);
+    await writeFile(target, content);
+    return "Discarded selected lines";
+  }
+  if (operation !== "stage" && operation !== "unstage")
+    throw new Error("Unknown line operation");
+  const entries = (
+    await git(cwd, ["--literal-pathspecs", "ls-files", "-s", "-z", "--", name])
+  )
+    .split("\0")
+    .filter(Boolean)
+    .map((entry) => {
+      const [info, entryPath] = entry.split("\t");
+      const [mode, oid, stage] = info.split(" ");
+      return { mode, oid, stage, path: entryPath };
+    })
+    .filter((entry) => entry.path === name);
+  if (entries.some((entry) => entry.stage !== "0"))
+    throw new Error("Resolve this conflict before staging individual lines");
+  const entry = entries[0];
+  const indexed = entry
+    ? exactText(await gitBuffer(cwd, ["cat-file", "blob", entry.oid]))
+    : "";
+  if (fingerprint(indexed) !== base) throw new Error(staleLines);
+  let mode = entry?.mode;
+  if (!mode) {
+    const stat = await lstat(target).catch(() => undefined);
+    if (!stat?.isFile())
+      throw new Error("Only regular files can be staged by line");
+    mode = stat.mode & 0o111 ? "100755" : "100644";
+  }
+  if (mode !== "100644" && mode !== "100755")
+    throw new Error("Only regular files can be staged by line");
+  if (operation === "unstage" && !content) {
+    const inHead = await optional(cwd, [
+      "rev-parse",
+      "--verify",
+      `HEAD:${name}`,
+    ]);
+    if (!inHead.trim()) {
+      await git(cwd, [
+        "--literal-pathspecs",
+        "rm",
+        "--cached",
+        "-q",
+        "--",
+        name,
+      ]);
+      return "Unstaged selected lines";
+    }
+  }
+  const oid = (
+    await gitInput(
+      cwd,
+      ["hash-object", "-w", "--no-filters", "--stdin"],
+      content,
+    )
+  ).trim();
+  await git(cwd, [
+    "update-index",
+    "--add",
+    "--cacheinfo",
+    `${mode},${oid},${name}`,
+  ]);
+  return operation === "stage"
+    ? "Staged selected lines"
+    : "Unstaged selected lines";
 }

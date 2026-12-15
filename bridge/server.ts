@@ -21,6 +21,11 @@ import {
   sync,
   resolveFile,
   safeFile,
+  discardChanges,
+  addIgnorePattern,
+  stashFiles,
+  changesPatch,
+  writeLines,
 } from "./git.js";
 import type { Project } from "../src/types.js";
 import { ChatService } from "./chat.js";
@@ -406,6 +411,21 @@ app.get("/projects/:id/file", async (req, res) => {
     ),
   );
 });
+app.get("/projects/:id/patch", async (req, res) => {
+  const input = z
+    .object({
+      path: z.string(),
+      layer: z.enum(["staged", "unstaged"]),
+    })
+    .parse(req.query);
+  res.json({
+    patch: await changesPatch(
+      projectFor(req.params.id).path,
+      input.path,
+      input.layer,
+    ),
+  });
+});
 const actionSchema = z.object({
   action: z.enum([
     "fetch",
@@ -426,12 +446,18 @@ const actionSchema = z.object({
     "resolve",
     "stage",
     "unstage",
+    "discard",
+    "ignore",
+    "stash-files",
+    "lines",
     "commit",
   ]),
   name: z.string().optional(),
   from: z.string().optional(),
   path: z.string().optional(),
   content: z.string().optional(),
+  operation: z.enum(["stage", "unstage", "discard"]).optional(),
+  base: z.string().optional(),
 });
 const required = (value: string | undefined, label: string) => {
   if (!value?.trim() || value.startsWith("-") || value.includes("\0"))
@@ -583,6 +609,24 @@ app.post("/projects/:id/action", async (req, res) => {
           input.content ?? "",
         );
         message = "Resolution saved and staged";
+        break;
+      case "discard":
+        message = await discardChanges(cwd, input.path);
+        break;
+      case "ignore":
+        message = await addIgnorePattern(cwd, input.name);
+        break;
+      case "stash-files":
+        message = await stashFiles(cwd, input.path, input.name);
+        break;
+      case "lines":
+        message = await writeLines(
+          cwd,
+          input.path,
+          input.operation,
+          input.base,
+          input.content ?? "",
+        );
         break;
       case "commit": {
         const msg = required(input.name, "Commit message");

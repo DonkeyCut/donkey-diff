@@ -20,7 +20,18 @@ import {
   sync,
   safeFile,
   resolveFile,
+  discardChanges,
+  addIgnorePattern,
+  stashFiles,
+  changesPatch,
+  writeLines,
 } from "./git.js";
+import { parseDiffFromFile } from "@pierre/diffs";
+import {
+  applySelection,
+  fingerprint,
+  revertSelection,
+} from "../src/line-changes.js";
 async function fixture() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "donkey-diff-test-"));
   await git(dir, ["init", "-b", "main"]);
@@ -392,6 +403,155 @@ test("cancellable file reads preserve staged renames and unstaged index comparis
       ),
       /abort/i,
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("discard restores tracked files to the index and deletes untracked ones, keeping staged work", async () => {
+  const dir = await fixture();
+  try {
+    await mkdir(path.join(dir, "src"));
+    await writeFile(path.join(dir, "src", "a.ts"), "a\n");
+    await git(dir, ["add", "."]);
+    await git(dir, ["commit", "-m", "Add a"]);
+    await writeFile(path.join(dir, "src", "a.ts"), "staged\n");
+    await git(dir, ["add", "src/a.ts"]);
+    await writeFile(path.join(dir, "src", "a.ts"), "staged and more\n");
+    await writeFile(path.join(dir, "src", "new.ts"), "new\n");
+    await writeFile(path.join(dir, "hello.ts"), "outside\n");
+    assert.match(await discardChanges(dir, "src"), /2 files/);
+    assert.equal(
+      await readFile(path.join(dir, "src", "a.ts"), "utf8"),
+      "staged\n",
+    );
+    await assert.rejects(readFile(path.join(dir, "src", "new.ts")));
+    assert.equal(
+      await readFile(path.join(dir, "hello.ts"), "utf8"),
+      "outside\n",
+    );
+    await assert.rejects(
+      discardChanges(dir, "../elsewhere"),
+      /Invalid file path/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ignore appends a pattern once and stash-files only stashes the chosen paths", async () => {
+  const dir = await fixture();
+  try {
+    await writeFile(path.join(dir, ".gitignore"), "node_modules");
+    assert.match(await addIgnorePattern(dir, "*.log"), /Added/);
+    assert.match(await addIgnorePattern(dir, "*.log"), /already/);
+    await assert.rejects(addIgnorePattern(dir, "a\nb"));
+    assert.equal(
+      await readFile(path.join(dir, ".gitignore"), "utf8"),
+      "node_modules\n*.log\n",
+    );
+    await writeFile(path.join(dir, "hello.ts"), "changed\n");
+    await writeFile(path.join(dir, "keep.ts"), "keep\n");
+    await stashFiles(dir, "hello.ts", "");
+    assert.equal(
+      await readFile(path.join(dir, "hello.ts"), "utf8"),
+      'const hello = "world";\n',
+    );
+    assert.equal(await readFile(path.join(dir, "keep.ts"), "utf8"), "keep\n");
+    assert.match(await git(dir, ["stash", "list"]), /Stashed 1 file/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("patches include tracked and untracked changes and apply cleanly", async () => {
+  const dir = await fixture();
+  try {
+    await writeFile(path.join(dir, "hello.ts"), "changed\n");
+    await writeFile(path.join(dir, "new.ts"), "brand new\n");
+    const patch = await changesPatch(dir, ".", "unstaged");
+    assert.match(patch, /\+changed/);
+    assert.match(patch, /\+brand new/);
+    await git(dir, ["stash", "push", "--include-untracked"]);
+    await writeFile(path.join(dir, "p.patch"), patch);
+    await git(dir, ["apply", "p.patch"]);
+    assert.equal(
+      await readFile(path.join(dir, "new.ts"), "utf8"),
+      "brand new\n",
+    );
+    assert.equal(await changesPatch(dir, ".", "staged"), "");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("line operations stage, unstage and discard exactly the chosen lines", async () => {
+  const dir = await fixture();
+  const file = path.join(dir, "lines.txt");
+  try {
+    await writeFile(file, "one\ntwo\nthree\n");
+    await git(dir, ["add", "."]);
+    await git(dir, ["commit", "-m", "lines"]);
+    await writeFile(file, "ONE\ntwo\nTHREE\n");
+    const unstaged = await fileContent(
+      dir,
+      "lines.txt",
+      undefined,
+      undefined,
+      "unstaged",
+    );
+    const diff = parseDiffFromFile(
+      { name: "lines.txt", contents: unstaged.old },
+      { name: "lines.txt", contents: unstaged.current },
+    );
+    const first = { deletions: new Set([0]), additions: new Set([0]) };
+    await writeLines(
+      dir,
+      "lines.txt",
+      "stage",
+      fingerprint(unstaged.old),
+      applySelection(diff, first),
+    );
+    assert.equal(await git(dir, ["show", ":lines.txt"]), "ONE\ntwo\nthree\n");
+    assert.equal(await readFile(file, "utf8"), "ONE\ntwo\nTHREE\n");
+    // A stale base is refused without writing anything.
+    await assert.rejects(
+      writeLines(dir, "lines.txt", "stage", fingerprint(unstaged.old), "x\n"),
+      /changed since/,
+    );
+    const last = { deletions: new Set([2]), additions: new Set([2]) };
+    await writeLines(
+      dir,
+      "lines.txt",
+      "discard",
+      fingerprint(unstaged.current),
+      revertSelection(diff, last),
+    );
+    assert.equal(await readFile(file, "utf8"), "ONE\ntwo\nthree\n");
+    const staged = await fileContent(
+      dir,
+      "lines.txt",
+      undefined,
+      undefined,
+      "staged",
+    );
+    const stagedDiff = parseDiffFromFile(
+      { name: "lines.txt", contents: staged.old },
+      { name: "lines.txt", contents: staged.current },
+    );
+    await writeLines(
+      dir,
+      "lines.txt",
+      "unstage",
+      fingerprint(staged.current),
+      revertSelection(stagedDiff, first),
+    );
+    assert.equal(await git(dir, ["show", ":lines.txt"]), "one\ntwo\nthree\n");
+    // Unstaging every line of a new file removes it from the index.
+    await writeFile(path.join(dir, "added.txt"), "added\n");
+    await git(dir, ["add", "added.txt"]);
+    await writeLines(dir, "added.txt", "unstage", fingerprint("added\n"), "");
+    assert.equal(await git(dir, ["ls-files", "added.txt"]), "");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

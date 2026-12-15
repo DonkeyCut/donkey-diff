@@ -13,8 +13,9 @@ contextBridge.exposeInMainWorld("donkeyDiffDesktop", {
     ipcRenderer.invoke("git-request", route, method, body),
   chooseProject: () => ipcRenderer.invoke("choose-project"),
   writeClipboardText: (text) => ipcRenderer.invoke("clipboard-write-text", text),
-  fileAction: (projectId, path, action) =>
-    ipcRenderer.invoke("file-action", projectId, path, action),
+  fileAction: (projectId, path, action, options) =>
+    ipcRenderer.invoke("file-action", projectId, path, action, options),
+  listEditors: () => ipcRenderer.invoke("list-editors"),
   loginItem: (enabled) => ipcRenderer.invoke("login-item", enabled),
   onOpenAutopilot: (callback) => {
     const listener = (_event, target) => callback(target);

@@ -88,4 +88,8 @@ export type Action =
   | "resolve"
   | "stage"
   | "unstage"
+  | "discard"
+  | "ignore"
+  | "stash-files"
+  | "lines"
   | "commit";

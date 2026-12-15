@@ -49,6 +49,9 @@ import { WorkspaceLayout } from "@/components/WorkspaceLayout";
 import { ChatPanel } from "@/components/ChatPanel";
 import { UpdateButton } from "@/components/UpdateButton";
 import { DiffPane } from "@/components/DiffPane";
+import { diffLineMenu } from "@/components/diff-line-menu";
+import { writeClipboardText } from "@/api-clients/clipboard";
+import type { DesktopEditor } from "@/desktop";
 import {
   bridge,
   getToken,
@@ -85,9 +88,11 @@ type Modal = {
     label: string;
     placeholder?: string;
     value?: string;
+    optional?: boolean;
   }[];
   input?: Record<string, string>;
   danger?: boolean;
+  confirmLabel?: string;
 };
 const initials = (name: string) =>
   name
@@ -319,6 +324,13 @@ export function App() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [modalError, setModalError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [editors, setEditors] = useState<DesktopEditor[]>([]);
+  useEffect(() => {
+    void window.donkeyDiffDesktop
+      ?.listEditors?.()
+      .then(setEditors)
+      .catch(() => undefined);
+  }, []);
   const [fileError, setFileError] = useState<{
     context: string;
     message: string;
@@ -951,6 +963,7 @@ export function App() {
     input: Record<string, string> = {},
     description = "",
     danger = false,
+    confirmLabel?: string,
   ) => {
     if (requireConnection())
       showModal({
@@ -961,8 +974,60 @@ export function App() {
         input,
         description,
         danger,
+        confirmLabel,
       });
   };
+  const plural = (count: number, noun: string) =>
+    `${count} ${noun}${count === 1 ? "" : "s"}`;
+  const discardFiles = (path: string, count: number) =>
+    actionModal(
+      path === "." ? "Discard all changes?" : `Discard changes in ${path}?`,
+      "discard",
+      [],
+      { path },
+      `Unstaged changes in ${plural(count, "file")} will be lost, and new files will be deleted. Staged changes are kept. This cannot be undone.`,
+      true,
+      "Discard",
+    );
+  const stashFiles = (path: string, count: number) =>
+    actionModal(
+      `Stash ${plural(count, "file")}`,
+      "stash-files",
+      [
+        {
+          key: "name",
+          label: "Message",
+          placeholder: `Stashed ${plural(count, "file")}`,
+          optional: true,
+        },
+      ],
+      { path },
+      `Staged, unstaged and new changes ${path === "." ? "" : `in ${path} `}are saved to a stash and removed from the working tree.`,
+    );
+  const savePatch = async (path: string, layer: StageLayer) => {
+    if (!active) return;
+    setActionError("");
+    try {
+      const patch = await bridge.patch(active, path, layer);
+      if (!patch) throw new Error("There are no changes to save as a patch");
+      const name =
+        path === "." ? state.project.name : path.split("/").at(-1) || "changes";
+      const url = URL.createObjectURL(
+        new Blob([patch], { type: "text/x-diff" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${name}.patch`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) {
+      setActionError((error as Error).message);
+    }
+  };
+  const copyText = (text: string) =>
+    void writeClipboardText(text).catch((error: Error) =>
+      setActionError(error.message),
+    );
   const openProject = (id: string) => {
     worktreeRequest.current++;
     setActionError("");
@@ -2300,6 +2365,15 @@ export function App() {
                                       },
                                     )
                                   }
+                                  onDiscard={discardFiles}
+                                  onIgnore={(pattern) =>
+                                    run("ignore", { name: pattern })
+                                  }
+                                  onStashFiles={stashFiles}
+                                  onSavePatch={(path, layer) =>
+                                    void savePatch(path, layer)
+                                  }
+                                  editors={editors}
                                 />
                               ) : (
                                 <div className="files-scroll">
@@ -2357,6 +2431,59 @@ export function App() {
                                 split={split}
                                 setSplit={setSplit}
                                 fileMode={mode === "tree"}
+                                lineMenu={
+                                  content && content.path === selected
+                                    ? (target) =>
+                                        diffLineMenu(target, {
+                                          content,
+                                          layer:
+                                            localChanges && connected
+                                              ? stageLayer
+                                              : undefined,
+                                          busy: !!busy,
+                                          editors,
+                                          isMac:
+                                            window.donkeyDiffDesktop
+                                              ?.platform === "darwin" ||
+                                            /Mac/.test(navigator.platform),
+                                          onCopy: copyText,
+                                          onReveal: window.donkeyDiffDesktop
+                                            ? (editor, line) =>
+                                                void window.donkeyDiffDesktop
+                                                  ?.fileAction(
+                                                    active,
+                                                    content.path,
+                                                    "open-with",
+                                                    { editor, line },
+                                                  )
+                                                  .catch((error: Error) =>
+                                                    setActionError(
+                                                      error.message,
+                                                    ),
+                                                  )
+                                            : undefined,
+                                          onLines: (operation, input) => {
+                                            const values = {
+                                              path: content.path,
+                                              operation,
+                                              base: input.base,
+                                              content: input.content,
+                                            };
+                                            if (operation === "discard")
+                                              actionModal(
+                                                `Discard ${plural(input.count, "line")}?`,
+                                                "lines",
+                                                [],
+                                                values,
+                                                `The selected changes in ${content.path} will be lost. This cannot be undone.`,
+                                                true,
+                                                "Discard",
+                                              );
+                                            else run("lines", values);
+                                          },
+                                        })
+                                    : undefined
+                                }
                                 onResolve={(value) =>
                                   actionModal(
                                     "Save conflict resolution",
@@ -2568,7 +2695,7 @@ export function App() {
               <label key={field.key}>
                 {field.label}
                 <input
-                  required
+                  required={!field.optional}
                   value={values[field.key] || ""}
                   placeholder={field.placeholder}
                   onChange={(e) =>
@@ -2598,11 +2725,13 @@ export function App() {
                 {modalSubmitting ? (
                   <Loader2 size={14} className="animate-spin" />
                 ) : null}
-                {modal?.danger
-                  ? "Confirm deletion"
-                  : modal?.kind === "open"
-                    ? "Open repository"
-                    : "Continue"}
+                {modal?.confirmLabel
+                  ? modal.confirmLabel
+                  : modal?.danger
+                    ? "Confirm deletion"
+                    : modal?.kind === "open"
+                      ? "Open repository"
+                      : "Continue"}
               </Button>
             </div>
           </form>

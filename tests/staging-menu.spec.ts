@@ -77,6 +77,10 @@ async function fixture(
               ],
               onSelect: (path, layer) => { setSelected(path); setLayer(layer); },
               onStage: (path, layer) => record({ path, layer }),
+              onDiscard: (path, count) => record({ discard: path, count }),
+              onIgnore: pattern => record({ ignore: pattern }),
+              onStashFiles: (path, count) => record({ stash: path, count }),
+              onSavePatch: (path, layer) => record({ patch: path, layer }),
             })));
         }
         ReactDOM.createRoot(document.getElementById('root')).render(h(Fixture));
@@ -131,6 +135,57 @@ for (const layer of ["unstaged", "staged"] as const) {
     expect(errors).toEqual([]);
   });
 }
+
+test("discard, ignore, stash and patch items act on the chosen file or folder", async ({
+  page,
+}) => {
+  await fixture(page);
+  const calls = page.getByLabel("Calls", { exact: true });
+  await choose(page, "src/a file.ts", "Discard Changes…");
+  await expect(calls).toHaveText(
+    JSON.stringify({ discard: "src/a file.ts", count: 1 }),
+  );
+  await choose(page, "src", "Discard Changes…");
+  await expect(calls).toHaveText(JSON.stringify({ discard: "src", count: 2 }));
+  await choose(page, "src", "Stash 2 Files…");
+  await expect(calls).toHaveText(JSON.stringify({ stash: "src", count: 2 }));
+  await choose(page, "src/a file.ts", "Save as Patch…");
+  await expect(calls).toHaveText(
+    JSON.stringify({ patch: "src/a file.ts", layer: "unstaged" }),
+  );
+  await page
+    .getByTitle("src/a file.ts", { exact: true })
+    .click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Ignore", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "All '*.ts' Files", exact: true })
+    .click();
+  await expect(calls).toHaveText(JSON.stringify({ ignore: "*.ts" }));
+  // Staged files cannot be discarded from the staged list.
+  await page
+    .getByTitle("staged/b.ts", { exact: true })
+    .click({ button: "right" });
+  await expect(
+    page.getByRole("menuitem", { name: "Discard Changes…", exact: true }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+});
+
+test("keyboard shortcuts stage and discard the selected file", async ({
+  page,
+}) => {
+  await fixture(page);
+  const calls = page.getByLabel("Calls", { exact: true });
+  await page.getByTitle("src/a file.ts", { exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(calls).toHaveText(
+    JSON.stringify({ path: "src/a file.ts", layer: "unstaged" }),
+  );
+  await page.keyboard.press("ControlOrMeta+Shift+d");
+  await expect(calls).toHaveText(
+    JSON.stringify({ discard: "src/a file.ts", count: 1 }),
+  );
+});
 
 test("keyboard activation copies unicode paths using the desktop bridge", async ({
   page,

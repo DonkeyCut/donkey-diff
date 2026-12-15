@@ -18,6 +18,11 @@ const { mkdir, readFile, writeFile } = require("node:fs/promises");
 const { randomBytes } = require("node:crypto");
 const { createTelemetry } = require("./telemetry.cjs");
 const { resolveProjectFile } = require("./file-actions.cjs");
+const {
+  installedEditors,
+  openInEditor,
+  openWithApp,
+} = require("./editors.cjs");
 const { registerClipboardHandler } = require("./clipboard.cjs");
 const { appEnvironment } = require("./environment.cjs");
 const environment = appEnvironment({
@@ -149,7 +154,7 @@ else {
         if (
           typeof route !== "string" ||
           !(
-            /^\/projects(?:\/[a-f0-9]{16}(?:\/(?:files|tree|file|action|navigation|history|chat(?:\/(?:providers|send|stop))?|autopilot(?:\/(?:config|run|teach|memory|jobs\/[a-f0-9-]{36}(?:\/(?:seen|stop))?))?))?)?(?:\?.*)?$/.test(
+            /^\/projects(?:\/[a-f0-9]{16}(?:\/(?:files|tree|file|patch|action|navigation|history|chat(?:\/(?:providers|send|stop))?|autopilot(?:\/(?:config|run|teach|memory|jobs\/[a-f0-9-]{36}(?:\/(?:seen|stop))?))?))?)?(?:\?.*)?$/.test(
               route,
             ) || route === "/autopilot"
           ) ||
@@ -211,11 +216,17 @@ else {
         return updater.getState();
       });
       registerClipboardHandler({ ipcMain, clipboard, ownedFrame });
+      ipcMain.handle("list-editors", (event) => {
+        ownedFrame(event);
+        return installedEditors();
+      });
       ipcMain.handle(
         "file-action",
-        async (event, projectId, relativePath, action) => {
+        async (event, projectId, relativePath, action, options = {}) => {
           ownedFrame(event);
-          if (!["open", "reveal"].includes(action))
+          if (
+            !["open", "reveal", "open-with", "open-with-other"].includes(action)
+          )
             throw new Error("Invalid file action");
           const response = await fetch(`http://127.0.0.1:${port}/projects`, {
             headers: { Authorization: `Bearer ${token}` },
@@ -228,7 +239,23 @@ else {
             relativePath,
           );
           if (action === "reveal") shell.showItemInFolder(target);
-          else {
+          else if (action === "open-with")
+            await openInEditor(
+              String(options.editor),
+              target,
+              options.line,
+              (url) => shell.openExternal(url),
+            );
+          else if (action === "open-with-other") {
+            const choice = await dialog.showOpenDialog(window, {
+              title: "Open With",
+              defaultPath: "/Applications",
+              properties: ["openFile"],
+              filters: [{ name: "Applications", extensions: ["app"] }],
+            });
+            if (!choice.canceled && choice.filePaths[0])
+              await openWithApp(choice.filePaths[0], target);
+          } else {
             const error = await shell.openPath(target);
             if (error) throw new Error(error);
           }
@@ -517,10 +544,11 @@ function updateTray() {
         ? [
             { type: "separator" },
             ...autopilot.recent.map((job) => ({
-              label: `${label[job.status] || job.status} · ${job.projectName}: ${job.title}`.slice(
-                0,
-                80,
-              ),
+              label:
+                `${label[job.status] || job.status} · ${job.projectName}: ${job.title}`.slice(
+                  0,
+                  80,
+                ),
               click: () =>
                 openWindow({ projectId: job.projectId, jobId: job.jobId }),
             })),
@@ -535,7 +563,8 @@ function updateTray() {
         label: "Open at Login",
         type: "checkbox",
         checked: app.getLoginItemSettings().openAtLogin,
-        click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
+        click: (item) =>
+          app.setLoginItemSettings({ openAtLogin: item.checked }),
       },
       { type: "separator" },
       { label: `Quit ${app.getName()}`, role: "quit" },

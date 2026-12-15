@@ -4,7 +4,9 @@ import {
   PreparedDiff,
   type ChangeNavigation,
   type ChangeMarker,
+  type LineTarget,
 } from "@/components/PreparedDiff";
+import type { ContextAction } from "@/components/ui/context-menu";
 import { DIFF_THEME } from "@/diff-theme";
 import {
   FileCode2,
@@ -21,7 +23,8 @@ import { Button } from "@/components/ui/button";
 import { SvgPreview } from "@/components/SvgPreview";
 import { MediaPreview } from "@/components/MediaPreview";
 import { usePersistentBoolean } from "@/use-persistent-boolean";
-import { Image, ImageOff } from "lucide-react";
+import { Image, ImageOff, Eye, EyeOff } from "lucide-react";
+import { FormattedPreview, previewKind } from "@/components/FormattedPreview";
 import type { FileContent } from "@/types";
 type Props = {
   content: FileContent | null;
@@ -32,6 +35,7 @@ type Props = {
   setSplit: (v: boolean) => void;
   onResolve: (content: string) => void;
   fileMode: boolean;
+  lineMenu?: (target: LineTarget) => ContextAction[];
 };
 export function DiffPane({
   content,
@@ -42,6 +46,7 @@ export function DiffPane({
   setSplit,
   onResolve,
   fileMode,
+  lineMenu,
 }: Props) {
   const [wrap, setWrap] = useState(true);
   const [resolution, setResolution] = useState("");
@@ -69,6 +74,17 @@ export function DiffPane({
     "svg-preview",
     true,
   );
+  const [formatted, setFormatted] = usePersistentBoolean(
+    "global",
+    "viewer",
+    "formatted-preview",
+    false,
+  );
+  const kind =
+    content && !content.binary && !content.conflict && !content.directory
+      ? previewKind(content.path)
+      : undefined;
+  const previewing = !!kind && formatted;
   const isSvg =
     !!content?.path.toLowerCase().endsWith(".svg") &&
     !content.binary &&
@@ -122,13 +138,31 @@ export function DiffPane({
               {showSvg ? <Image size={15} /> : <ImageOff size={15} />}
             </Button>
           )}
+          {kind && (
+            <Button
+              title={`${formatted ? "Show diff" : `Show formatted ${kind === "csv" ? "table" : "Markdown"}`} (all projects)`}
+              aria-label={`Show formatted ${kind === "csv" ? "table" : "Markdown"}`}
+              variant="ghost"
+              size="icon"
+              className={formatted ? "active-control" : ""}
+              aria-pressed={formatted}
+              onClick={() => setFormatted(!formatted)}
+            >
+              {formatted ? <Eye size={15} /> : <EyeOff size={15} />}
+            </Button>
+          )}
           <Button
             title="Previous change"
             aria-label="Previous change"
             variant="ghost"
             size="icon"
             disabled={
-              fileMode || !content || content.binary || isEmpty || !changeCount
+              fileMode ||
+              previewing ||
+              !content ||
+              content.binary ||
+              isEmpty ||
+              !changeCount
             }
             onClick={() => navigation.current?.jump(-1)}
           >
@@ -140,7 +174,12 @@ export function DiffPane({
             variant="ghost"
             size="icon"
             disabled={
-              fileMode || !content || content.binary || isEmpty || !changeCount
+              fileMode ||
+              previewing ||
+              !content ||
+              content.binary ||
+              isEmpty ||
+              !changeCount
             }
             onClick={() => navigation.current?.jump(1)}
           >
@@ -285,6 +324,8 @@ export function DiffPane({
               </Button>
             </div>
           </>
+        ) : previewing && kind ? (
+          <FormattedPreview content={content} kind={kind} />
         ) : isEmpty ? (
           <div className="empty">
             <FileCode2 size={32} />
@@ -309,6 +350,7 @@ export function DiffPane({
               content={content}
               options={options}
               fileMode={fileMode || unchangedRename}
+              lineMenu={fileMode || unchangedRename ? undefined : lineMenu}
             />
           </>
         )}
@@ -317,6 +359,7 @@ export function DiffPane({
         )}
       </Virtualizer>
       {!fileMode &&
+        !previewing &&
         !content?.binary &&
         overview?.source === content &&
         !!overview?.markers.length && (
