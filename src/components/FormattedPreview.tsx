@@ -25,16 +25,15 @@ const rehypePlugins = [
 const shown = (href: string | undefined) =>
   href?.startsWith(ORIGIN) ? decodeURI(href.slice(ORIGIN.length + 1)) : href;
 // The app cannot navigate to other files or sites, so links show their
-// target on hover instead of opening.
+// target on hover instead of opening. Fragment links are no exception: headings
+// have no matching ids, and changing location.hash re-runs bridge pairing, so a
+// "#token=…" link in a repository file could replace the session token.
 const components: ComponentProps<typeof Streamdown>["components"] = {
-  a: ({ href, children }) =>
-    href?.startsWith("#") ? (
-      <a href={href}>{children}</a>
-    ) : (
-      <span className="markdown-link" title={shown(href)}>
-        {children}
-      </span>
-    ),
+  a: ({ href, children }) => (
+    <span className="markdown-link" title={shown(href)}>
+      {children}
+    </span>
+  ),
   img: ({ src, alt }) =>
     typeof src === "string" &&
     /^https:\/\//i.test(src) &&

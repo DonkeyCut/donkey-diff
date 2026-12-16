@@ -156,7 +156,7 @@ test("markdown and csv files can be viewed formatted", async ({ page }) => {
     path: "README.md",
     old: "",
     current:
-      "# Title\n\nSome **bold** text and a [link](other.md).\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+      "# Title\n\nSome **bold** text and a [link](other.md) and [an anchor](#token=from-readme).\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n",
     binary: false,
     conflict: false,
   };
@@ -169,9 +169,14 @@ test("markdown and csv files can be viewed formatted", async ({ page }) => {
   );
   await expect(preview.getByRole("cell", { name: "2" })).toBeVisible();
   await expect(preview.locator("a")).toHaveCount(0);
-  await expect(preview.locator(".markdown-link")).toHaveAttribute(
+  await expect(preview.locator(".markdown-link").first()).toHaveAttribute(
     "title",
     "other.md",
+  );
+  // Fragment links must not change location.hash, which re-runs bridge pairing.
+  await expect(preview.locator(".markdown-link").nth(1)).toHaveAttribute(
+    "title",
+    "#token=from-readme",
   );
   await expect(preview).not.toContainText("[blocked]");
   await expect(
