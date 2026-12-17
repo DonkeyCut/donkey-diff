@@ -95,14 +95,26 @@ export function refLabels(refs: string): RefLabel[] {
     } else labels.push({ kind: "branch", name: part });
   }
   const local = new Set(
-    labels.filter((l) => l.kind !== "remote").map((l) => l.name),
+    labels
+      .filter((l) => l.kind === "head" || l.kind === "branch")
+      .map((l) => l.name),
   );
+  const branchOf = (remote: RefLabel) =>
+    remote.name.slice(remote.name.indexOf("/") + 1);
   for (const label of labels)
-    if (label.kind === "remote")
-      label.synced = local.has(label.name.slice(label.name.indexOf("/") + 1));
+    if (label.kind === "remote") label.synced = local.has(branchOf(label));
   const order = { head: 0, branch: 1, remote: 2, tag: 3 };
-  return labels.sort(
-    (a, b) =>
-      Number(!a.synced) - Number(!b.synced) || order[a.kind] - order[b.kind],
-  );
+  // A synced remote renders as an icon attached to the label after it, so it
+  // must sit directly before its own local branch.
+  return labels
+    .filter((label) => !label.synced)
+    .sort((a, b) => order[a.kind] - order[b.kind])
+    .flatMap((label) =>
+      label.kind === "head" || label.kind === "branch"
+        ? [
+            ...labels.filter((r) => r.synced && branchOf(r) === label.name),
+            label,
+          ]
+        : [label],
+    );
 }

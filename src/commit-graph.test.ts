@@ -118,6 +118,20 @@ test("ref labels list HEAD's branch, other branches, remotes and tags", () => {
       { kind: "tag", name: "v1" },
     ],
   );
+  assert.deepEqual(
+    refLabels(
+      "HEAD -> refs/heads/main, refs/heads/feature, refs/remotes/origin/feature",
+    ),
+    [
+      { kind: "head", name: "main" },
+      { kind: "remote", name: "origin/feature", synced: true },
+      { kind: "branch", name: "feature" },
+    ],
+  );
+  assert.deepEqual(refLabels("refs/remotes/origin/v1, tag: refs/tags/v1"), [
+    { kind: "remote", name: "origin/v1", synced: false },
+    { kind: "tag", name: "v1" },
+  ]);
   assert.deepEqual(refLabels("HEAD"), [{ kind: "head", name: "HEAD" }]);
   assert.deepEqual(refLabels(""), []);
 });
