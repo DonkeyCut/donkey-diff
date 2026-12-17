@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commitGraph } from "./commit-graph.js";
+import { commitGraph, refLabels } from "./commit-graph.js";
 
 const commit = (hash: string, ...parents: string[]) => ({
   hash,
@@ -103,4 +103,21 @@ test("empty and truncated histories do not invent parents or cut pending lanes",
     rows[0].edges.map((e) => e.half),
     ["bottom", "bottom"],
   );
+});
+
+test("ref labels list HEAD's branch, other branches, remotes and tags", () => {
+  assert.deepEqual(
+    refLabels(
+      "HEAD -> refs/heads/main, refs/remotes/origin/main, refs/remotes/origin/HEAD, refs/heads/study, tag: refs/tags/v1, refs/remotes/origin/other",
+    ),
+    [
+      { kind: "remote", name: "origin/main", synced: true },
+      { kind: "head", name: "main" },
+      { kind: "branch", name: "study" },
+      { kind: "remote", name: "origin/other", synced: false },
+      { kind: "tag", name: "v1" },
+    ],
+  );
+  assert.deepEqual(refLabels("HEAD"), [{ kind: "head", name: "HEAD" }]);
+  assert.deepEqual(refLabels(""), []);
 });

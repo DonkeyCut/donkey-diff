@@ -1,8 +1,14 @@
-import { useMemo, useRef, type KeyboardEvent, type MouseEvent } from "react";
-import { Check, GitBranch } from "lucide-react";
+import {
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { Check, GitBranch, Github, Tag } from "lucide-react";
 import type { Commit } from "@/types";
 import { selectRange } from "@/selection";
-import { commitGraph } from "@/commit-graph";
+import { commitGraph, refLabels, type RefLabel } from "@/commit-graph";
 
 const graphColors = [
   "#ff9d00",
@@ -16,12 +22,18 @@ const laneX = (column: number) => 9 + column * 12;
 
 type Props = {
   commits: Commit[];
-  branch: string;
   selected: string[];
   onSelect: (ids: string[]) => void;
 };
 
-export function CommitHistory({ commits, branch, selected, onSelect }: Props) {
+const labelIcons: Record<RefLabel["kind"], ReactNode> = {
+  head: <Check size={12} />,
+  branch: <GitBranch size={10} />,
+  remote: <Github size={11} />,
+  tag: <Tag size={10} />,
+};
+
+export function CommitHistory({ commits, selected, onSelect }: Props) {
   const anchor = useRef<string | undefined>(undefined);
   const list = useRef<HTMLDivElement>(null);
   const ids = commits.map((commit) => commit.hash);
@@ -127,18 +139,23 @@ export function CommitHistory({ commits, branch, selected, onSelect }: Props) {
             />
           </svg>
           <span className="commit-subject">
-            {commit.refs && (
-              <span className="branch-label" title={commit.refs}>
-                {commit.refs.includes("HEAD") ? (
-                  <Check size={12} />
-                ) : (
-                  <GitBranch size={10} />
-                )}
-                {commit.refs.includes("HEAD")
-                  ? branch
-                  : commit.refs.split(",")[0]}
+            {refLabels(commit.refs).map((label) => (
+              <span
+                key={`${label.kind}:${label.name}`}
+                className={`branch-label ${label.kind}${label.synced ? " synced" : ""}`}
+                title={
+                  label.synced
+                    ? `${label.name} is at the same commit`
+                    : label.kind === "head"
+                      ? `${label.name} (checked out)`
+                      : label.name
+                }
+                aria-label={label.synced ? label.name : undefined}
+              >
+                {labelIcons[label.kind]}
+                {!label.synced && label.name}
               </span>
-            )}
+            ))}
             {commit.subject}
           </span>
           <span className="commit-author">

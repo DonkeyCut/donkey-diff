@@ -2125,7 +2125,6 @@ export function App() {
                               </button>
                             </div>
                             <CommitHistory
-                              branch={state.branch}
                               commits={visibleCommits}
                               selected={selectedCommits}
                               onSelect={selectCommits}

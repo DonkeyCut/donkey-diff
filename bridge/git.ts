@@ -223,6 +223,22 @@ async function validateCommit(cwd: string, commit: string) {
   if (!/^[a-f0-9]{7,40}$/.test(commit)) throw new Error("Invalid commit");
   await git(cwd, ["cat-file", "-e", `${commit}^{commit}`]);
 }
+const logCommand = [
+  "log",
+  "-150",
+  "--topo-order",
+  "--decorate=full",
+  "--format=%H%x09%h%x09%P%x09%an%x09%aI%x09%D%x09%s",
+];
+/** All Commits: HEAD plus every branch, remote branch and tag, so the graph shows where each one is. */
+const allCommitsLog = [
+  ...logCommand,
+  "HEAD",
+  "--branches",
+  "--remotes",
+  "--tags",
+  "--",
+];
 export async function commitHistory(
   cwd: string,
   ref: string,
@@ -233,6 +249,7 @@ export async function commitHistory(
     !(await optional(cwd, ["rev-parse", "--verify", "HEAD"])).trim()
   )
     return [];
+  if (ref === "HEAD") return parseCommits(await git(cwd, allCommitsLog));
   const hash = (
     await git(cwd, [
       "rev-parse",
@@ -241,16 +258,7 @@ export async function commitHistory(
       `${ref}^{commit}`,
     ])
   ).trim();
-  return parseCommits(
-    await git(cwd, [
-      "log",
-      "-150",
-      "--topo-order",
-      "--format=%H%x09%h%x09%P%x09%an%x09%aI%x09%D%x09%s",
-      hash,
-      "--",
-    ]),
-  );
+  return parseCommits(await git(cwd, [...logCommand, hash, "--"]));
 }
 function parseCommits(logs: string): Commit[] {
   return logs
@@ -300,12 +308,7 @@ export async function snapshot(
     optional(cwd, ["stash", "list", "--format=%gd%x09%s"]),
     git(cwd, ["remote"]),
     git(cwd, ["tag", "--list"]),
-    optional(cwd, [
-      "log",
-      "-150",
-      "--topo-order",
-      "--format=%H%x09%h%x09%P%x09%an%x09%aI%x09%D%x09%s",
-    ]),
+    optional(cwd, allCommitsLog),
     optional(
       cwd,
       ["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],

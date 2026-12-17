@@ -63,3 +63,46 @@ export function commitGraph(commits: Pick<Commit, "hash" | "parents">[]) {
   });
   return { rows, columns };
 }
+
+export type RefLabel = {
+  kind: "head" | "branch" | "remote" | "tag";
+  name: string;
+  /** A remote branch at the same commit as the local branch of the same name. */
+  synced?: boolean;
+};
+
+/** Split `git log --decorate=full` %D output into labels: HEAD's branch, other branches, remotes, tags. */
+export function refLabels(refs: string): RefLabel[] {
+  const labels: RefLabel[] = [];
+  for (const part of refs.split(",").map((ref) => ref.trim())) {
+    if (!part) continue;
+    if (part === "HEAD") labels.push({ kind: "head", name: "HEAD" });
+    else if (part.startsWith("HEAD -> "))
+      labels.push({
+        kind: "head",
+        name: part.slice(8).replace(/^refs\/heads\//, ""),
+      });
+    else if (part.startsWith("tag: "))
+      labels.push({
+        kind: "tag",
+        name: part.slice(5).replace(/^refs\/tags\//, ""),
+      });
+    else if (part.startsWith("refs/heads/"))
+      labels.push({ kind: "branch", name: part.slice(11) });
+    else if (part.startsWith("refs/remotes/")) {
+      if (!part.endsWith("/HEAD"))
+        labels.push({ kind: "remote", name: part.slice(13) });
+    } else labels.push({ kind: "branch", name: part });
+  }
+  const local = new Set(
+    labels.filter((l) => l.kind !== "remote").map((l) => l.name),
+  );
+  for (const label of labels)
+    if (label.kind === "remote")
+      label.synced = local.has(label.name.slice(label.name.indexOf("/") + 1));
+  const order = { head: 0, branch: 1, remote: 2, tag: 3 };
+  return labels.sort(
+    (a, b) =>
+      Number(!a.synced) - Number(!b.synced) || order[a.kind] - order[b.kind],
+  );
+}

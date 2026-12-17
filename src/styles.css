@@ -1938,6 +1938,24 @@ button svg {
 .branch-label svg {
   color: inherit;
 }
+.branch-label.remote,
+.branch-label.tag {
+  border-color: #5d6878;
+  color: #d5dde8;
+  background: #2c333d;
+}
+.commit-row.selected .branch-label.remote,
+.commit-row.selected .branch-label.tag {
+  border-color: #b9c8dc;
+  color: #f0f6ff;
+  background: #22446f;
+}
+.branch-label.synced {
+  padding: 1px 3px;
+}
+.branch-label.synced + .branch-label {
+  margin-left: -4px;
+}
 .commit-row.selected + .commit-row.selected {
   box-shadow: inset 0 1px #ffffff1a;
 }

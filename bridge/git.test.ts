@@ -60,6 +60,15 @@ test("sidebar history browses occupied branches, tags and remotes without checko
     ]) {
       assert.equal((await commitHistory(dir, ref))[0].hash, tip);
     }
+    const all = await commitHistory(dir, "HEAD");
+    const feature = all.find((c) => c.hash === tip);
+    assert.ok(feature, "All Commits includes unmerged branches");
+    assert.match(feature.refs, /refs\/heads\/feature/);
+    assert.match(feature.refs, /tag: refs\/tags\/v1/);
+    assert.match(
+      all.find((c) => c.hash === original.trim())!.refs,
+      /HEAD -> refs\/heads\/main/,
+    );
     assert.equal(await git(dir, ["rev-parse", "HEAD"]), original);
     assert.equal((await git(dir, ["branch", "--show-current"])).trim(), "main");
     assert.equal(
