@@ -14,6 +14,7 @@ import {
   selectRows,
   selectionPatch,
   selectionSize,
+  stagingBlocks,
   type LineSelection,
 } from "./line-changes.js";
 
@@ -114,4 +115,55 @@ test("fingerprints differ when text changes", () => {
   assert.equal(fingerprint("abc"), fingerprint("abc"));
   assert.notEqual(fingerprint("abc"), fingerprint("abd"));
   assert.notEqual(fingerprint("a\n"), fingerprint("a\r\n"));
+});
+
+test("changes a line or two apart form one staging block, farther ones do not", () => {
+  const old = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+  // b changes; c, d unchanged; e changes; f, g, h unchanged; i changes.
+  const current = "a\nB\nc\nd\nE\nf\ng\nh\nI\nj\nk\n";
+  const diff = parse(old, current);
+  const unified = stagingBlocks(diff, false);
+  assert.equal(unified.length, 2);
+  assert.deepEqual(unified[0].selection, pick([1, 4], [1, 4]));
+  assert.deepEqual(unified[0].changes, [0, 1]);
+  assert.deepEqual(unified[1].selection, pick([8], [8]));
+  assert.deepEqual(unified[1].changes, [2, 2]);
+  // Staging the first block applies both of its changes and nothing else.
+  assert.equal(
+    applySelection(diff, unified[0].selection),
+    "a\nB\nc\nd\nE\nf\ng\nh\ni\nj\nk\n",
+  );
+  // Each block is bounded by its first and last changed line on both sides.
+  assert.deepEqual(unified[0].first, [
+    { line: 2, side: "deletions" },
+    { line: 2, side: "additions" },
+  ]);
+  assert.deepEqual(unified[0].last, [
+    { line: 5, side: "deletions" },
+    { line: 5, side: "additions" },
+  ]);
+  // Its rows run from b's change to e's, over the unchanged c between them.
+  for (const split of [false, true]) {
+    const [first, second] = stagingBlocks(diff, split);
+    assert.deepEqual(changeAtRow(diff, first.rows[0], split), pick([1], [1]));
+    assert.deepEqual(changeAtRow(diff, first.rows[1], split), pick([4], [4]));
+    const c = first.rows[0] + (split ? 1 : 2);
+    assert.equal(selectionSize(changeAtRow(diff, c, split)), 0);
+    assert.ok(second.rows[0] > first.rows[1]);
+  }
+});
+
+test("changes in separate hunks never share a staging block", () => {
+  const lines = Array.from({ length: 30 }, (_, i) => `line ${i}\n`);
+  const changed = [...lines];
+  changed[2] = "first\n";
+  changed[25] = "second\n";
+  const diff = parse(lines.join(""), changed.join(""));
+  assert.equal(diff.hunks.length, 2);
+  const blocks = stagingBlocks(diff, false, 100);
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks[1].first, [
+    { line: 26, side: "deletions" },
+    { line: 26, side: "additions" },
+  ]);
 });

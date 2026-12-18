@@ -3486,3 +3486,47 @@ button svg {
   z-index: 2;
   background: #2f3338;
 }
+
+/* The hovered block of changes, or the selected lines, with buttons to stage or discard them. */
+.diff-surface {
+  position: relative;
+}
+.diff-block {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  border: 1px solid #2f81f7;
+  border-radius: 2px;
+  pointer-events: none;
+}
+.diff-block-actions {
+  position: sticky;
+  top: 4px;
+  display: flex;
+  gap: 6px;
+  width: max-content;
+  margin: 3px 20px 0 auto;
+  pointer-events: auto;
+}
+.diff-block-actions button {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid #555;
+  border-radius: 5px;
+  background: #3a3a3a;
+  color: #f0f0f0;
+  font: 12px/1 var(--font-sans);
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 40%);
+}
+.diff-block-actions button:hover:not(:disabled) {
+  background: #484848;
+}
+.diff-block-actions button:focus-visible {
+  outline: 2px solid #2f81f7;
+  outline-offset: 1px;
+}
+.diff-block-actions button:disabled {
+  opacity: 0.55;
+}

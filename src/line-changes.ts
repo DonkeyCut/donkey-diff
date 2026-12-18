@@ -1,4 +1,4 @@
-import type { FileDiffMetadata } from "@pierre/diffs";
+import type { FileDiffMetadata, SelectionSide } from "@pierre/diffs";
 
 /** Zero-based indexes into a full-file diff's deletionLines and additionLines. */
 export type LineSelection = { deletions: Set<number>; additions: Set<number> };
@@ -78,6 +78,98 @@ export function changeAtRow(
   const rows = changeRows(diff, split);
   const hit = rows.find((r) => r.row === row);
   return toSelection(hit ? rows.filter((r) => r.block === hit.block) : []);
+}
+/** Unchanged lines that may separate changes still offered as one block. */
+const BLOCK_GAP = 2;
+export type LineAnchor = { line: number; side: SelectionSide };
+export type StagingBlock = {
+  selection: LineSelection;
+  /** Rows the block spans, including unchanged lines between its changes. */
+  rows: [number, number];
+  /** Indexes into changeTargets of the first and last change it holds. */
+  changes: [number, number];
+  /** The block's first and last line on each side, to measure where it renders. */
+  first: LineAnchor[];
+  last: LineAnchor[];
+};
+/**
+ * Groups changes into the blocks offered for staging: changes separated by
+ * no more than BLOCK_GAP unchanged lines belong together, like one edit.
+ */
+export function stagingBlocks(
+  diff: FileDiffMetadata,
+  split: boolean,
+  gap = BLOCK_GAP,
+) {
+  const blocks: StagingBlock[] = [];
+  let change = 0;
+  for (const hunk of diff.hunks) {
+    let unified = hunk.unifiedLineStart;
+    let sideBySide = hunk.splitLineStart;
+    let open: StagingBlock | undefined;
+    let between = 0;
+    const deletionLine = (index: number) =>
+      hunk.deletionStart + index - hunk.deletionLineIndex;
+    const additionLine = (index: number) =>
+      hunk.additionStart + index - hunk.additionLineIndex;
+    for (const content of hunk.hunkContent) {
+      if (content.type === "context") {
+        unified += content.lines;
+        sideBySide += content.lines;
+        between += content.lines;
+        continue;
+      }
+      const height = split
+        ? Math.max(content.deletions, content.additions)
+        : content.deletions + content.additions;
+      const start = split ? sideBySide : unified;
+      const first: LineAnchor[] = [];
+      const last: LineAnchor[] = [];
+      if (content.deletions) {
+        first.push({
+          line: deletionLine(content.deletionLineIndex),
+          side: "deletions",
+        });
+        last.push({
+          line: deletionLine(content.deletionLineIndex + content.deletions - 1),
+          side: "deletions",
+        });
+      }
+      if (content.additions) {
+        first.push({
+          line: additionLine(content.additionLineIndex),
+          side: "additions",
+        });
+        last.push({
+          line: additionLine(content.additionLineIndex + content.additions - 1),
+          side: "additions",
+        });
+      }
+      if (!open || between > gap) {
+        open = {
+          selection: { deletions: new Set(), additions: new Set() },
+          rows: [start, start + height - 1],
+          changes: [change, change],
+          first,
+          last,
+        };
+        blocks.push(open);
+      } else {
+        open.rows[1] = start + height - 1;
+        open.changes[1] = change;
+        open.last = last;
+      }
+      for (let k = 0; k < content.deletions; k++)
+        open.selection.deletions.add(content.deletionLineIndex + k);
+      for (let k = 0; k < content.additions; k++)
+        open.selection.additions.add(content.additionLineIndex + k);
+      between = 0;
+      unified += content.deletions + content.additions;
+      sideBySide += Math.max(content.deletions, content.additions);
+      change++;
+    }
+  }
+  return blocks;
 }
 export function allChanges(diff: FileDiffMetadata) {
   return toSelection(changeRows(diff, false));

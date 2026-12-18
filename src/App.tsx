@@ -49,7 +49,11 @@ import { WorkspaceLayout } from "@/components/WorkspaceLayout";
 import { ChatPanel } from "@/components/ChatPanel";
 import { UpdateButton } from "@/components/UpdateButton";
 import { DiffPane } from "@/components/DiffPane";
-import { diffLineMenu } from "@/components/diff-line-menu";
+import {
+  diffBlockActions,
+  diffLineMenu,
+  type LineMenuContext,
+} from "@/components/diff-line-menu";
 import { writeClipboardText } from "@/api-clients/clipboard";
 import type { DesktopEditor } from "@/desktop";
 import {
@@ -1288,6 +1292,48 @@ export function App() {
       Auto sync
     </label>
   );
+  // Shared by the diff's right-click menu and the buttons over a hovered block.
+  const lineContext: LineMenuContext | undefined =
+    content && content.path === selected
+      ? {
+          content,
+          layer: localChanges && connected ? stageLayer : undefined,
+          busy: !!busy,
+          editors,
+          isMac:
+            window.donkeyDiffDesktop?.platform === "darwin" ||
+            /Mac/.test(navigator.platform),
+          onCopy: copyText,
+          onReveal: window.donkeyDiffDesktop
+            ? (editor, line) =>
+                void window.donkeyDiffDesktop
+                  ?.fileAction(active, content.path, "open-with", {
+                    editor,
+                    line,
+                  })
+                  .catch((error: Error) => setActionError(error.message))
+            : undefined,
+          onLines: (operation, input) => {
+            const values = {
+              path: content.path,
+              operation,
+              base: input.base,
+              content: input.content,
+            };
+            if (operation === "discard")
+              actionModal(
+                `Discard ${plural(input.count, "line")}?`,
+                "lines",
+                [],
+                values,
+                `The selected changes in ${content.path} will be lost. This cannot be undone.`,
+                true,
+                "Discard",
+              );
+            else run("lines", values);
+          },
+        }
+      : undefined;
   const noProject = !active && (connected || !!window.donkeyDiffDesktop);
   return (
     <div className="app-shell">
@@ -2431,56 +2477,15 @@ export function App() {
                                 setSplit={setSplit}
                                 fileMode={mode === "tree"}
                                 lineMenu={
-                                  content && content.path === selected
+                                  lineContext
                                     ? (target) =>
-                                        diffLineMenu(target, {
-                                          content,
-                                          layer:
-                                            localChanges && connected
-                                              ? stageLayer
-                                              : undefined,
-                                          busy: !!busy,
-                                          editors,
-                                          isMac:
-                                            window.donkeyDiffDesktop
-                                              ?.platform === "darwin" ||
-                                            /Mac/.test(navigator.platform),
-                                          onCopy: copyText,
-                                          onReveal: window.donkeyDiffDesktop
-                                            ? (editor, line) =>
-                                                void window.donkeyDiffDesktop
-                                                  ?.fileAction(
-                                                    active,
-                                                    content.path,
-                                                    "open-with",
-                                                    { editor, line },
-                                                  )
-                                                  .catch((error: Error) =>
-                                                    setActionError(
-                                                      error.message,
-                                                    ),
-                                                  )
-                                            : undefined,
-                                          onLines: (operation, input) => {
-                                            const values = {
-                                              path: content.path,
-                                              operation,
-                                              base: input.base,
-                                              content: input.content,
-                                            };
-                                            if (operation === "discard")
-                                              actionModal(
-                                                `Discard ${plural(input.count, "line")}?`,
-                                                "lines",
-                                                [],
-                                                values,
-                                                `The selected changes in ${content.path} will be lost. This cannot be undone.`,
-                                                true,
-                                                "Discard",
-                                              );
-                                            else run("lines", values);
-                                          },
-                                        })
+                                        diffLineMenu(target, lineContext)
+                                    : undefined
+                                }
+                                blockActions={
+                                  lineContext
+                                    ? (target) =>
+                                        diffBlockActions(target, lineContext)
                                     : undefined
                                 }
                                 onResolve={(value) =>

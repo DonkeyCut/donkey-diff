@@ -36,6 +36,7 @@ type Props = {
   onResolve: (content: string) => void;
   fileMode: boolean;
   lineMenu?: (target: LineTarget) => ContextAction[];
+  blockActions?: (target: LineTarget) => ContextAction[];
 };
 export function DiffPane({
   content,
@@ -47,6 +48,7 @@ export function DiffPane({
   onResolve,
   fileMode,
   lineMenu,
+  blockActions,
 }: Props) {
   const [wrap, setWrap] = useState(true);
   const [resolution, setResolution] = useState("");
@@ -351,6 +353,9 @@ export function DiffPane({
               options={options}
               fileMode={fileMode || unchangedRename}
               lineMenu={fileMode || unchangedRename ? undefined : lineMenu}
+              blockActions={
+                fileMode || unchangedRename ? undefined : blockActions
+              }
             />
           </>
         )}

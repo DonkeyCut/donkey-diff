@@ -47,21 +47,23 @@ async function show(page: Page, content: FileContent, layer?: string) {
       const { default: React } = await import('/node_modules/.vite/deps/react.js');
       const { default: ReactDOM } = await import('/node_modules/.vite/deps/react-dom_client.js');
       const { DiffPane } = await import('/src/components/DiffPane.tsx');
-      const { diffLineMenu } = await import('/src/components/diff-line-menu.ts');
+      const { diffLineMenu, diffBlockActions } = await import('/src/components/diff-line-menu.ts');
       await import('/src/styles.css');
       const content = ${JSON.stringify(content)};
       const record = value => { document.getElementById('calls').textContent = JSON.stringify(value); };
+      const context = {
+        content, layer: ${JSON.stringify(layer)}, busy: false, editors: [], isMac: true,
+        onCopy: text => record({ copy: text }),
+        onLines: (operation, input) => record({ operation, ...input }),
+      };
       function Fixture() {
         const [full, setFull] = React.useState(true);
         const [split, setSplit] = React.useState(false);
         return React.createElement(DiffPane, {
           content, fileMode: false, loading: false, full, split, setFull, setSplit,
           onResolve: () => {},
-          lineMenu: target => diffLineMenu(target, {
-            content, layer: ${JSON.stringify(layer)}, busy: false, editors: [], isMac: true,
-            onCopy: text => record({ copy: text }),
-            onLines: (operation, input) => record({ operation, ...input }),
-          }),
+          lineMenu: target => diffLineMenu(target, context),
+          blockActions: target => diffBlockActions(target, context),
         });
       }
       ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Fixture));
@@ -125,6 +127,99 @@ test("a selected line is staged alone and the right-clicked change is discarded"
     "one\nTWO\nthree\nfour\n",
   );
   expect(errors).toEqual([]);
+});
+
+test("hovering a block of changes offers to stage or discard it, and a selection narrows it", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await writeFile(
+    path.join(repo, "notes.txt"),
+    "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n",
+  );
+  await git(repo, ["commit", "-am", "Longer"]);
+  // TWO and FOUR are one line apart, so they form one block; EIGHT is alone.
+  await writeFile(
+    path.join(repo, "notes.txt"),
+    "one\nTWO\nthree\nFOUR\nfive\nsix\nseven\nEIGHT\n",
+  );
+  await show(
+    page,
+    await fileContent(repo, "notes.txt", undefined, undefined, "unstaged"),
+    "unstaged",
+  );
+  const diff = page.locator("diffs-container");
+  await expect(diff).toContainText("EIGHT");
+  const toolbar = page.getByRole("toolbar", { name: "Change block" });
+  await expect(toolbar).toHaveCount(0);
+  await diff.getByText("three", { exact: true }).hover();
+  await expect(toolbar).toBeVisible();
+  await toolbar.getByRole("button", { name: "Stage", exact: true }).click();
+  const stage = await calls(page);
+  expect(stage.operation).toBe("stage");
+  expect(stage.count).toBe(4);
+  await writeLines(repo, "notes.txt", "stage", stage.base, stage.content);
+  expect(await git(repo, ["show", ":notes.txt"])).toBe(
+    "one\nTWO\nthree\nFOUR\nfive\nsix\nseven\neight\n",
+  );
+
+  // Hovering an unchanged line away from any block hides the buttons.
+  await diff.getByText("six", { exact: true }).hover();
+  await expect(toolbar).toHaveCount(0);
+  await diff.getByText("EIGHT", { exact: true }).hover();
+  await toolbar.getByRole("button", { name: "Discard Changes…" }).click();
+  expect(await calls(page)).toMatchObject({ operation: "discard", count: 2 });
+
+  // Selecting one line by its number narrows the buttons to that line.
+  await diff
+    .locator('[data-line-type="change-addition"][data-column-number="4"]')
+    .first()
+    .click();
+  const lines = page.getByRole("toolbar", { name: "Selected lines" });
+  await expect(lines).toBeVisible();
+  await diff.getByText("EIGHT", { exact: true }).hover();
+  await expect(toolbar).toHaveCount(0);
+  await lines.getByRole("button", { name: "Stage 1 Line" }).click();
+  const one = await calls(page);
+  expect(one).toMatchObject({ operation: "stage", count: 1 });
+  expect(one.content).toBe(
+    "one\ntwo\nthree\nfour\nFOUR\nfive\nsix\nseven\neight\n",
+  );
+  expect(errors).toEqual([]);
+});
+
+test("the staged diff offers only to unstage a hovered block", async ({
+  page,
+}) => {
+  await writeFile(path.join(repo, "notes.txt"), "one\nTWO\nthree\nfour\n");
+  await git(repo, ["add", "notes.txt"]);
+  await show(
+    page,
+    await fileContent(repo, "notes.txt", undefined, undefined, "staged"),
+    "staged",
+  );
+  const diff = page.locator("diffs-container");
+  await diff.getByText("TWO", { exact: true }).hover();
+  const toolbar = page.getByRole("toolbar", { name: "Change block" });
+  await expect(toolbar.getByRole("button")).toHaveText(["Unstage"]);
+  await toolbar.getByRole("button", { name: "Unstage" }).click();
+  const unstage = await calls(page);
+  await writeLines(repo, "notes.txt", "unstage", unstage.base, unstage.content);
+  expect(await git(repo, ["show", ":notes.txt"])).toBe(
+    "one\ntwo\nthree\nfour\n",
+  );
+});
+
+test("history diffs show no staging buttons", async ({ page }) => {
+  await writeFile(path.join(repo, "notes.txt"), "one\nTWO\nthree\nfour\n");
+  await show(
+    page,
+    await fileContent(repo, "notes.txt", undefined, undefined, "unstaged"),
+  );
+  const diff = page.locator("diffs-container");
+  await diff.getByText("TWO", { exact: true }).hover();
+  await expect(page.locator(".diff-block")).toHaveCount(0);
 });
 
 test("copy as patch and unstaging lines from the staged diff", async ({
