@@ -62,9 +62,6 @@ export function CommitForm({
         disabled={busy}
       />
       <div>
-        <span>
-          {count} staged {count === 1 ? "file" : "files"}
-        </span>
         <Button
           type="submit"
           size="sm"
