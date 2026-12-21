@@ -8,6 +8,8 @@ export function UpdateButton({ busy }: Props) {
     status: "notChecked",
     currentVersion: "",
   });
+  // Starting can wait for a running Git request before the status changes.
+  const [starting, setStarting] = useState(false);
   const desktop = window.donkeyDiffDesktop;
   useEffect(() => {
     if (!desktop) return;
@@ -36,7 +38,11 @@ export function UpdateButton({ busy }: Props) {
     };
   }, [desktop]);
   if (!desktop) return null;
-  const button = updateButtonState(state);
+  const button = updateButtonState(
+    starting && state.status === "available"
+      ? { ...state, status: "installing" }
+      : state,
+  );
   if (!button.visible) return null;
   return (
     <button
@@ -49,13 +55,17 @@ export function UpdateButton({ busy }: Props) {
       }
       aria-label={button.description}
       onClick={() => {
-        void desktop.activateUpdate().catch((error: Error) => {
-          setState((previous) => ({
-            ...previous,
-            status: "failed",
-            message: error.message,
-          }));
-        });
+        setStarting(true);
+        void desktop
+          .activateUpdate()
+          .catch((error: Error) => {
+            setState((previous) => ({
+              ...previous,
+              status: "failed",
+              message: error.message,
+            }));
+          })
+          .finally(() => setStarting(false));
       }}
     >
       {button.pending ? (

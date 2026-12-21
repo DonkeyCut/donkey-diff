@@ -25,6 +25,7 @@ const {
 } = require("./editors.cjs");
 const { registerClipboardHandler } = require("./clipboard.cjs");
 const { appEnvironment } = require("./environment.cjs");
+const { createRequestGate } = require("./request-gate.cjs");
 const environment = appEnvironment({
   isPackaged: app.isPackaged,
   channel: require("../package.json").donkeyDiffChannel,
@@ -37,7 +38,8 @@ app.setAppUserModelId(environment.appId);
 let bridgeProcess;
 let window;
 let token;
-let activeMutations = 0;
+const gitMutations = createRequestGate();
+let activation;
 let fileRead;
 let manualUpdateCheck = false;
 let showUpdateResult = () => {};
@@ -161,7 +163,10 @@ else {
           !["GET", "POST", "DELETE"].includes(method)
         )
           throw new Error("Invalid request");
-        if (method !== "GET" && updater.getState().status === "installing") {
+        if (
+          method !== "GET" &&
+          (gitMutations.closed || updater.getState().status === "installing")
+        ) {
           return {
             ok: false,
             error:
@@ -175,7 +180,7 @@ else {
           fileRead?.abort();
           fileRead = controller;
         }
-        if (method !== "GET") activeMutations++;
+        if (method !== "GET") gitMutations.enter();
         try {
           const response = await fetch(`http://127.0.0.1:${port}${route}`, {
             method,
@@ -208,7 +213,7 @@ else {
           };
         } finally {
           if (fileRead === controller) fileRead = undefined;
-          if (method !== "GET") activeMutations--;
+          if (method !== "GET") gitMutations.leave();
         }
       });
       ipcMain.handle("update-state", (event) => {
@@ -261,28 +266,48 @@ else {
           }
         },
       );
-      const activateUpdate = async () => {
-        const chatStatus = await fetch(`http://127.0.0.1:${port}/chat-status`, {
+      const agentRunning = async () => {
+        const response = await fetch(`http://127.0.0.1:${port}/chat-status`, {
           headers: { Authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(5000),
-        }).then((response) => {
-          if (!response.ok) throw new Error("Could not check active chats");
-          return response.json();
         });
-        if (activeMutations || chatStatus.running)
-          throw new Error(
-            "Wait for the current Git operation, chat or Autopilot job to finish before updating.",
-          );
-        void telemetry.capture("update_requested");
-        return updater.activate();
+        if (!response.ok) throw new Error("Could not check active chats");
+        return !!(await response.json()).running;
       };
+      const agentError = () =>
+        new Error(
+          "Wait for the current chat or Autopilot job to finish before updating.",
+        );
+      const activateUpdate = () =>
+        (activation ??= (async () => {
+          if (await agentRunning()) throw agentError();
+          // A Git request ends within its 70-second timeout, and Auto sync
+          // starts one every minute, so wait for those in flight and refuse
+          // new ones rather than fail whenever a sync happens to be running.
+          if (!(await gitMutations.close(75000)))
+            throw new Error(
+              "Wait for the current Git operation to finish before updating.",
+            );
+          // Autopilot can start a job on its own while the requests finish.
+          if (await agentRunning()) throw agentError();
+          void telemetry.capture("update_requested");
+          return updater.activate();
+        })().finally(() => {
+          // Once installing, the updater status keeps refusing Git changes.
+          gitMutations.open();
+          activation = undefined;
+        }));
       installUpdate = () =>
         activateUpdate().catch((error) =>
           dialog.showErrorBox("Could not update Donkey Diff", error.message),
         );
       ipcMain.handle("update-action", async (event) => {
         ownedFrame(event);
-        return activateUpdate();
+        // Report a refusal like the menu does, so the Update button stays.
+        return activateUpdate().catch((error) => {
+          dialog.showErrorBox("Could not update Donkey Diff", error.message);
+          return updater.getState();
+        });
       });
       showUpdateResult = (state) => {
         if (
